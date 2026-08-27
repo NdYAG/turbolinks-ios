@@ -36,6 +36,7 @@ class Visit: NSObject {
     var location: URL
     var hasCachedSnapshot: Bool = false
     var restorationIdentifier: String?
+    var rendersBeforeNavigation = false
 
     override var description: String {
         return "<\(type(of: self)): state=\(state) location=\(location)>"
@@ -111,6 +112,14 @@ class Visit: NSObject {
                     callback()
                 }
             }
+        }
+    }
+
+    fileprivate func afterNavigationCompletionIfNeeded(_ callback: @escaping () -> Void) {
+        if rendersBeforeNavigation {
+            callback()
+        } else {
+            afterNavigationCompletion(callback)
         }
     }
 
@@ -267,7 +276,7 @@ class JavaScriptVisit: Visit, WebViewVisitDelegate {
         delegate?.visitDidStart(self)
         webView.issueRequestForVisitWithIdentifier(identifier)
 
-        afterNavigationCompletion { [unowned self] in
+        afterNavigationCompletionIfNeeded { [unowned self] in
             self.webView.changeHistoryForVisitWithIdentifier(identifier)
             self.webView.loadCachedSnapshotForVisitWithIdentifier(identifier)
         }
@@ -281,7 +290,7 @@ class JavaScriptVisit: Visit, WebViewVisitDelegate {
 
     func webView(_ webView: WebView, didCompleteRequestForVisitWithIdentifier identifier: String) {
         if identifier == self.identifier {
-            afterNavigationCompletion { [unowned self] in
+            afterNavigationCompletionIfNeeded { [unowned self] in
                 self.delegate?.visitWillLoadResponse(self)
                 self.webView.loadResponseForVisitWithIdentifier(identifier)
             }

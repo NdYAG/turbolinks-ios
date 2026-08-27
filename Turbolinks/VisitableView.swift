@@ -25,6 +25,11 @@ open class VisitableView: UIView {
             updateContentInsets()
         }
     }
+    public var scrollIndicatorInsets: UIEdgeInsets? {
+        didSet {
+            updateContentInsets()
+        }
+    }
     private weak var visitable: Visitable?
 
     open func activateWebView(_ webView: WKWebView, forVisitable visitable: Visitable) {
@@ -34,6 +39,7 @@ open class VisitableView: UIView {
         addFillConstraints(forView: webView)
         installRefreshControl()
         showOrHideWebView()
+        updateContentInsets()
     }
 
     open func deactivateWebView() {
@@ -185,24 +191,39 @@ open class VisitableView: UIView {
         updateContentInsets()
     }
 
-    private func needsUpdateForContentInsets(_ insets: UIEdgeInsets) -> Bool {
-        guard let scrollView = webView?.scrollView else { return false }
-        return scrollView.contentInset.top != insets.top || scrollView.contentInset.bottom != insets.bottom
-    }
+    private func updateWebViewScrollViewInsets(_ contentInsets: UIEdgeInsets, scrollIndicatorInsets: UIEdgeInsets) {
+        guard let scrollView = webView?.scrollView, !isRefreshing else { return }
 
-    private func updateWebViewScrollViewInsets(_ insets: UIEdgeInsets) {
-        guard let scrollView = webView?.scrollView, needsUpdateForContentInsets(insets) && !isRefreshing else { return }
+        if scrollView.contentInset != contentInsets {
+            let wasAtTop = scrollView.contentOffset.y <= -scrollView.contentInset.top + 0.5
+            scrollView.contentInset = contentInsets
 
-        scrollView.scrollIndicatorInsets = insets
-        scrollView.contentInset = insets
+            if wasAtTop {
+                scrollView.setContentOffset(
+                    CGPoint(x: scrollView.contentOffset.x, y: -contentInsets.top),
+                    animated: false
+                )
+            }
+        }
+
+        if scrollView.scrollIndicatorInsets != scrollIndicatorInsets {
+            scrollView.scrollIndicatorInsets = scrollIndicatorInsets
+        }
     }
 
     private func updateContentInsets() {
+        let automaticContentInset: UIEdgeInsets
         if #available(iOS 11, *) {
-            updateWebViewScrollViewInsets(contentInset ?? hiddenScrollView.adjustedContentInset)
+            automaticContentInset = hiddenScrollView.adjustedContentInset
         } else {
-            updateWebViewScrollViewInsets(contentInset ?? hiddenScrollView.contentInset)
+            automaticContentInset = hiddenScrollView.contentInset
         }
+
+        let resolvedContentInset = contentInset ?? automaticContentInset
+        updateWebViewScrollViewInsets(
+            resolvedContentInset,
+            scrollIndicatorInsets: scrollIndicatorInsets ?? resolvedContentInset
+        )
     }
 
     private func addFillConstraints(forView view: UIView) {

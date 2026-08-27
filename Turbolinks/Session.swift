@@ -4,6 +4,7 @@ import WebKit
 public protocol SessionDelegate: class {
     func session(_ session: Session, didProposeVisitToURL URL: URL, withAction action: Action)
     func session(_ session: Session, didFailRequestForVisitable visitable: Visitable, withError error: NSError)
+    func session(_ session: Session, didRenderVisitable visitable: Visitable)
     func session(_ session: Session, openExternalURL URL: URL)
     func sessionDidLoadWebView(_ session: Session)
     func sessionDidStartRequest(_ session: Session)
@@ -23,6 +24,9 @@ public extension SessionDelegate {
     }
 
     func sessionDidFinishRequest(_ session: Session) {
+    }
+
+    func session(_ session: Session, didRenderVisitable visitable: Visitable) {
     }
 }
 
@@ -60,7 +64,11 @@ open class Session: NSObject {
         visitVisitable(visitable, action: .Advance)
     }
 
-    fileprivate func visitVisitable(_ visitable: Visitable, action: Action) {
+    open func preload(_ visitable: Visitable) {
+        visitVisitable(visitable, action: .Advance, rendersBeforeNavigation: true)
+    }
+
+    fileprivate func visitVisitable(_ visitable: Visitable, action: Action, rendersBeforeNavigation: Bool = false) {
         guard visitable.visitableURL != nil else { return }
 
         visitable.visitableDelegate = self
@@ -73,6 +81,7 @@ open class Session: NSObject {
         } else {
             visit = ColdBootVisit(visitable: visitable, action: action, webView: _webView)
         }
+        visit.rendersBeforeNavigation = rendersBeforeNavigation
 
         currentVisit?.cancel()
         currentVisit = visit
@@ -97,6 +106,18 @@ open class Session: NSObject {
         if visitable !== activatedVisitable {
             if let activatedVisitable = self.activatedVisitable {
                 deactivateVisitable(activatedVisitable, showScreenshot: true)
+            }
+
+            visitable.activateVisitableWebView(webView)
+            activatedVisitable = visitable
+        }
+    }
+
+    fileprivate func activatePreloadedVisitable(_ visitable: Visitable) {
+        if visitable !== activatedVisitable {
+            if let activatedVisitable = self.activatedVisitable {
+                activatedVisitable.showVisitableScreenshot()
+                deactivateVisitable(activatedVisitable)
             }
 
             visitable.activateVisitableWebView(webView)
@@ -155,8 +176,13 @@ extension Session: VisitDelegate {
     }
 
     func visitWillStart(_ visit: Visit) {
-        visit.visitable.showVisitableScreenshot()
-        activateVisitable(visit.visitable)
+        if visit.rendersBeforeNavigation {
+            // Preserve the source route while its live WebView paints the target route.
+            activatedVisitable?.updateVisitableScreenshot()
+        } else {
+            visit.visitable.showVisitableScreenshot()
+            activateVisitable(visit.visitable)
+        }
     }
 
     func visitDidStart(_ visit: Visit) {
@@ -166,14 +192,20 @@ extension Session: VisitDelegate {
     }
 
     func visitWillLoadResponse(_ visit: Visit) {
-        visit.visitable.updateVisitableScreenshot()
-        visit.visitable.showVisitableScreenshot()
+        if !visit.rendersBeforeNavigation {
+            visit.visitable.updateVisitableScreenshot()
+            visit.visitable.showVisitableScreenshot()
+        }
     }
 
     func visitDidRender(_ visit: Visit) {
+        if visit.rendersBeforeNavigation {
+            activatePreloadedVisitable(visit.visitable)
+        }
         visit.visitable.hideVisitableScreenshot()
         visit.visitable.hideVisitableActivityIndicator()
         visit.visitable.visitableDidRender()
+        delegate?.session(self, didRenderVisitable: visit.visitable)
     }
 
     func visitDidComplete(_ visit: Visit) {
@@ -206,7 +238,8 @@ extension Session: VisitableDelegate {
             } else {
                 visitVisitable(visitable, action: .Advance)
             }
-        } else if visitable === currentVisit.visitable && currentVisit.state == .started {
+        } else if visitable === currentVisit.visitable &&
+            (currentVisit.state == .started || currentVisit.rendersBeforeNavigation) {
             // Navigating forward - complete navigation early
             completeNavigationForCurrentVisit()
         } else if visitable !== topmostVisit.visitable {
